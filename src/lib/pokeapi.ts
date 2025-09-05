@@ -1,4 +1,4 @@
-import type { PokemonItem, PokeType } from '../types/pokemon';
+import type { PokemonDetail, PokemonItem, PokeType } from '../types/pokemon';
 
 export const POKEAPI_BASE = 'https://pokeapi.co/api/v2';
 export const DEFAULT_LIMIT = 151;
@@ -54,3 +54,21 @@ export async function getPokemonItems(limit = DEFAULT_LIMIT, options?: { concurr
   return details.sort((a, b) => a.id - b.id);
 }
 
+export async function fetchPokemon(idOrName: number | string, signal?: AbortSignal): Promise<PokemonDetail> {
+  const res = await fetch(`${POKEAPI_BASE}/pokemon/${idOrName}`, { signal });
+  if (!res.ok) throw new Error('Failed to load Pokémon');
+  const p = await res.json();
+  const id: number = p.id;
+  const name: string = p.name;
+  const image: string | null = p.sprites?.other?.['official-artwork']?.front_default || p.sprites?.front_default || null;
+  const types: string[] = (p.types || []).map((t: any) => t.type?.name).filter(Boolean);
+  const height: number = p.height;
+  const weight: number = p.weight;
+  const abilities: string[] = (p.abilities || []).map((a: any) => a.ability?.name).filter(Boolean);
+  const stats = (p.stats || []).map((s: any) => ({ name: s.stat?.name as string, value: Number(s.base_stat) }));
+  const sprites = {
+    front_default: p.sprites?.front_default ?? null,
+    official: p.sprites?.other?.['official-artwork']?.front_default ?? null,
+  };
+  return { id, name, image, types, height, weight, abilities, stats, sprites };
+}

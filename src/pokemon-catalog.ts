@@ -21,6 +21,8 @@ export class PokemonCatalog extends LitElement {
   @property({ type: Number, attribute: 'limit' }) limit = DEFAULT_LIMIT;
   // Network concurrency when fetching details
   @property({ type: Number, attribute: 'concurrency' }) concurrency = DEFAULT_CONCURRENCY;
+  // Base for links to detail pages. Path-based by default.
+  @property({ type: String, attribute: 'link-base' }) linkBase = '/pokemon/';
 
   private abort?: AbortController;
 
@@ -125,7 +127,7 @@ export class PokemonCatalog extends LitElement {
 
   private renderCard(p: PokemonItem) {
     return html`<article class="card">
-      <a class="hit" href=${`/pokemon/${p.id}`} aria-label=${p.name}></a>
+      <a class="hit" href=${`${this.linkBase}${p.id}`} aria-label=${p.name} title=${p.name}></a>
       <div class="id">${this.formatId(p.id)}</div>
       <div class="img-wrap" role="img" aria-label=${p.name}>
         ${p.image
