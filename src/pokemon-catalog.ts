@@ -1,16 +1,9 @@
-import { LitElement, css, html, nothing } from 'lit';
+import { LitElement, css, html, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-
-type PokemonItem = {
-  id: number;
-  name: string;
-  image: string | null;
-  types: string[];
-};
-
-type PokeType = {
-  name: string;
-};
+import type { PokemonItem, PokeType } from './types/pokemon';
+import { typeColor } from './lib/pokemon-colors';
+import { DEFAULT_CONCURRENCY, DEFAULT_LIMIT, fetchTypes, getPokemonItems } from './lib/pokeapi';
+import componentCss from './pokemon-catalog.css?inline';
 
 @customElement('pokemon-catalog')
 export class PokemonCatalog extends LitElement {
@@ -24,58 +17,36 @@ export class PokemonCatalog extends LitElement {
   @state() private selectedTypes: Set<string> = new Set();
   @state() private items: PokemonItem[] = [];
 
-  // Limit how many Pokémon to load – tweak as needed
-  @property({ type: Number, attribute: 'limit' }) limit = 151;
+  // Limit how many Pokémon to load
+  @property({ type: Number, attribute: 'limit' }) limit = DEFAULT_LIMIT;
+  // Network concurrency when fetching details
+  @property({ type: Number, attribute: 'concurrency' }) concurrency = DEFAULT_CONCURRENCY;
+
+  private abort?: AbortController;
 
   connectedCallback(): void {
     super.connectedCallback();
     this.loadData();
   }
 
+  disconnectedCallback(): void {
+    this.abort?.abort();
+    super.disconnectedCallback();
+  }
+
   private async loadData() {
     this.loading = true;
     this.error = null;
     try {
-      // Fetch types
-      const typesRes = await fetch('https://pokeapi.co/api/v2/type');
-      if (!typesRes.ok) throw new Error('Failed to load types');
-      const typesJson = await typesRes.json();
-      this.allTypes = (typesJson.results || []).map((t: any) => ({ name: t.name }));
+      this.abort?.abort();
+      this.abort = new AbortController();
 
-      // Fetch list of Pokemon (names + urls) then details with concurrency control
-      const listRes = await fetch(`https://pokeapi.co/api/v2/pokemon?limit=${this.limit}`);
-      if (!listRes.ok) throw new Error('Failed to load Pokémon list');
-      const listJson = await listRes.json();
-      const entries: Array<{ name: string; url: string }> = listJson.results || [];
-
-      // Concurrency limit to be polite to the API
-      const concurrency = 20;
-      const chunks: Array<Array<{ name: string; url: string }>> = [];
-      for (let i = 0; i < entries.length; i += concurrency) {
-        chunks.push(entries.slice(i, i + concurrency));
-      }
-
-      const collected: PokemonItem[] = [];
-      for (const chunk of chunks) {
-        const part = await Promise.all(
-          chunk.map(async (e) => {
-            const res = await fetch(e.url);
-            if (!res.ok) throw new Error('Failed to load Pokémon');
-            const p = await res.json();
-            const id: number = p.id;
-            const name: string = p.name;
-            const image: string | null =
-              p.sprites?.other?.['official-artwork']?.front_default || p.sprites?.front_default || null;
-            const types: string[] = (p.types || []).map((t: any) => t.type?.name).filter(Boolean);
-            const item: PokemonItem = { id, name, image, types };
-            return item;
-          })
-        );
-        collected.push(...part);
-      }
-
-      // Put the most important content first (the grid) by updating items before loading = false
-      this.items = collected.sort((a, b) => a.id - b.id);
+      // Fetch types and items via API layer
+      this.allTypes = await fetchTypes(this.abort.signal);
+      this.items = await getPokemonItems(this.limit, {
+        concurrency: this.concurrency,
+        signal: this.abort.signal,
+      });
       this.loading = false;
     } catch (err: any) {
       this.error = err?.message || 'Unknown error';
@@ -83,30 +54,7 @@ export class PokemonCatalog extends LitElement {
     }
   }
 
-  // Map of Pokémon type to color (approximate brand colors)
-  private typeColor(type: string): string {
-    const map: Record<string, string> = {
-      normal: '#A8A77A',
-      fire: '#EE8130',
-      water: '#6390F0',
-      electric: '#F7D02C',
-      grass: '#7AC74C',
-      ice: '#96D9D6',
-      fighting: '#C22E28',
-      poison: '#A33EA1',
-      ground: '#E2BF65',
-      flying: '#A98FF3',
-      psychic: '#F95587',
-      bug: '#A6B91A',
-      rock: '#B6A136',
-      ghost: '#735797',
-      dragon: '#6F35FC',
-      dark: '#705746',
-      steel: '#B7B7CE',
-      fairy: '#D685AD',
-    };
-    return map[type] ?? '#9e9e9e';
-  }
+  // Colors are provided by lib/pokemon-colors
 
   private onToggleType(type: string) {
     const set = new Set(this.selectedTypes);
@@ -151,7 +99,7 @@ export class PokemonCatalog extends LitElement {
                             @change=${() => this.onToggleType(t.name)}
                             aria-label=${`Filter by ${t.name}`}
                           />
-                          <span class="dot" style=${`--c:${this.typeColor(t.name)}`}></span>
+                          <span class="dot" style=${`--c:${typeColor(t.name)}`}></span>
                           <span class="type-name">${t.name}</span>
                         </label>
                       `
@@ -187,123 +135,13 @@ export class PokemonCatalog extends LitElement {
       <div class="meta">
         <div class="name">${p.name}</div>
         <div class="types">
-          ${p.types.map((t) => html`<span class="dot" title=${t} style=${`--c:${this.typeColor(t)}`}></span>`)}
+          ${p.types.map((t) => html`<span class="dot" title=${t} style=${`--c:${typeColor(t)}`}></span>`)}
         </div>
       </div>
     </article>`;
   }
 
-  static styles = css`
-    :host {
-      display: block;
-      color: #222;
-      --border: #d0d0d0;
-      --muted: #6b7280;
-      --bg: #fff;
-    }
-    .wrap {
-      padding: 1.5rem;
-      max-width: 1200px;
-      margin: 0 auto;
-    }
-    .headline h1 {
-      margin: 0 0 1rem 0;
-      font-size: clamp(1.4rem, 2.5vw, 2.25rem);
-      font-weight: 700;
-    }
-    .content {
-      display: grid;
-      grid-template-columns: 220px 1fr;
-      gap: 1.25rem;
-    }
-    @media (max-width: 800px) {
-      .content { grid-template-columns: 1fr; }
-      .filters { order: 2; }
-    }
-    .filters .filter-box {
-      border: 2px solid var(--border);
-      padding: 0.75rem;
-      border-radius: 6px;
-      background: var(--bg);
-      position: sticky;
-      top: 0.75rem;
-    }
-    .filter-head {
-      font-weight: 700;
-      margin-bottom: 0.5rem;
-    }
-    .filter-group { display: grid; gap: 0.4rem; }
-    .group-title { color: var(--muted); font-size: 0.9rem; }
-    .type-row { display: flex; align-items: center; gap: 0.5rem; }
-    .type-name { text-transform: capitalize; }
-    .clear {
-      margin-top: 0.5rem;
-      font-size: 0.85rem;
-      background: transparent;
-      border: 1px solid var(--border);
-      padding: 0.25rem 0.5rem;
-      border-radius: 4px;
-      cursor: pointer;
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-      gap: 1rem;
-      align-content: start;
-    }
-    .card {
-      position: relative;
-      background: var(--bg);
-      border: 2px solid var(--border);
-      border-radius: 6px;
-      overflow: hidden;
-      min-height: 220px;
-      display: grid;
-      grid-template-rows: 1fr auto;
-    }
-    .hit {
-      position: absolute;
-      inset: 0;
-      text-decoration: none;
-    }
-    .id {
-      position: absolute;
-      right: 8px;
-      top: 6px;
-      font-weight: 700;
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-    .img-wrap {
-      display: grid;
-      place-items: center;
-      padding: 0.5rem;
-      min-height: 150px;
-    }
-    img { max-width: 100%; max-height: 140px; image-rendering: -webkit-optimize-contrast; }
-    .img-fallback { opacity: 0.7; text-transform: capitalize; }
-    .meta {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.5rem;
-      border-top: 2px solid var(--border);
-      padding: 0.5rem 0.6rem;
-    }
-    .name { text-transform: capitalize; font-weight: 600; }
-    .types { display: flex; gap: 0.35rem; }
-    .dot {
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      display: inline-block;
-      background: var(--c, #999);
-      border: 2px solid #ffffff;
-      box-shadow: 0 0 0 1px var(--border);
-    }
-    .error { color: #b91c1c; }
-    .empty { color: var(--muted); }
-  `;
+  static styles = css`${unsafeCSS(componentCss)}`;
 }
 
 declare global {
@@ -311,4 +149,3 @@ declare global {
     'pokemon-catalog': PokemonCatalog;
   }
 }
-
